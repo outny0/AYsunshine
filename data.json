@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-09 06:40",
+ "updated": "2026-11-23 08:14",
  "ay_updated": "2026-11-05 10:15",
  "ay_live": false,
  "season": 2026,
@@ -8756,21 +8756,7 @@
    "result": "패"
   }
  ],
- "upcoming": [
-  {
-   "league": "안양",
-   "date": "2026-11-21",
-   "dow": "토",
-   "time": "12:00",
-   "place": "석수",
-   "opp": "현대그리핀스",
-   "home": false,
-   "comp": "",
-   "div": "",
-   "kind": "리그",
-   "status": ""
-  }
- ],
+ "upcoming": [],
  "awards": {
   "정왕": {
    "comp": "정왕주말리그",
@@ -9227,7 +9213,7 @@
      "short": null
     }
    ],
-   "updated": "2026-11-09 06:40"
+   "updated": "2026-11-23 08:14"
   }
  },
  "stats": {

@@ -35,6 +35,7 @@ python -m http.server 8765                               # 로컬 확인 → htt
 - 안양 = alb.or.kr (cp949). 오래된 SSL → SECLEVEL=1, 깨진 `P3P :` 헤더 때문에 청크 직접 해제(`dechunk`). 리그 시즌 ≠ 달력 연도(`league_season`).
 - 한 칸에 타석 여러 개(`4구 4구`) → 공백·쉼표 분리, 주루 이벤트는 앞 타석에 붙임. `스낫(출)`은 삼진 아님. `=4회콜드` 같은 메모는 타석 아님.
 - 안양은 투수 세부 기록이 빈 경기 있음(`pitch_complete=false`) → ERA 과소. 기권승·몰수승은 `forfeit`.
+- 안양 기록지에 득점·타점만 빈 경기 있음(`rr_missing`, 2026-10-31·11-21). 시즌에 하나면 시즌 누적에서 역산(`fill_alb_rr`), 둘 이상이면 빈칸 + 검증에서 득점·타점 제외. 최근 60일 안의 덜 채워진 안양 경기는 캐시 대신 다시 받음
 - 개인 순위(`awards`): 정왕 PC 기록실 `/record/getPlayerRecordList.hs` POST, 부문마다 정렬된 첫 페이지(30명)만 → 부문당 1회 요청. 규정 적용 파라미터가 타자 `applyRagulationPlate`, 투수 `applyRagulationInnings`로 다름. ERA는 7이닝 기준(우리 집계와 같음). 안양은 해외 접속 차단이라 아직 없음 (노트북에서는 접속됨, 2026-10-31)
 - 화면의 연도 = 경기 날짜 기준. 엑셀 시절 FY = 안양 리그 시즌 기준 + 시장기·PO 제외.
 

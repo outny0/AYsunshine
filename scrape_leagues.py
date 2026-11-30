@@ -9,7 +9,7 @@
 """
 import sys, os, re, json, html, time, ssl, argparse
 import urllib.request, urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR  = os.path.join(SCRIPT_DIR, 'cache')
@@ -365,6 +365,8 @@ def alb_box(g, refresh=False):
             b['ab'] = len(ks) - ks.count('BB') - ks.count('HBP') - sac
             b['h'] = sum(k in ('1B', '2B', '3B', 'HR') for k in ks)
         if not ls[me]['h']: ls[me]['h'] = sum(b['h'] for b in batters)
+    # 득점·타점 칸만 빈 경기(2026-11-21 등) → fill_alb_rr 가 리그 시즌 누적에서 역산
+    rr_missing = bool(batters) and ls[me]['r'] > 0 and not any(b['r'] or b['rbi'] for b in batters)
 
     pitchers = []
     for tag, rows in tb:
@@ -404,7 +406,53 @@ def alb_box(g, refresh=False):
             'opp': teams[op], 'home': me == 1,
             'scored': ls[me]['r'], 'allowed': ls[op]['r'], 'line': {'ay': ls[me], 'opp': ls[op]},
             'batters': batters, 'pitchers': pitchers, 'pitch_complete': pitch_complete or bool(forfeit),
-            'forfeit': forfeit, 'src': url}
+            'forfeit': forfeit, 'rr_missing': rr_missing, 'src': url}
+
+def alb_season_bat(year):
+    """안양 리그 시즌 타자 누적 (연합회장기만 집계됨) {이름: {...}}"""
+    q = lambda s: urllib.parse.quote(s.encode('cp949'))
+    t = fetch(f"{ALB_HOST}/s/stand_bat/index.php?id=stats&league={q('연합회장기')}&sc=2&gyear={year}"
+              f"&team={q(TEAM)}&order=hit&sort=desc&mode=team_stats", enc='cp949')
+    # 머리행과 데이터 행이 서로 다른 표에 있음 → 전체 행을 모아서 처리
+    allrows = [r for tag, rows in tables(t) for r in rows]
+    hdr = next((r for r in allrows if r[:2] == ['R.', 'PLAYERS']), None)
+    if not hdr: return {}
+    ix = {h: k for k, h in enumerate(hdr)}
+    out = {}
+    for r in allrows:
+        if len(r) <= ix['RUN'] or r[ix['TEAMS']] != TEAM: continue   # 데이터 행은 머리행보다 한 칸 짧음
+        v = lambda h: int(num(r[ix[h]]))
+        out[r[ix['PLAYERS']]] = {'g': v('PG'), 'pa': v('TPA'), 'ab': v('AB'), 'h': v('HIT'), 'd2': v('2B'),
+                                 'd3': v('3B'), 'hr': v('HR'), 'rbi': v('RBI'), 'r': v('RUN'),
+                                 'bb': v('BB'), 'hbp': v('HBP'), 'so': v('SO')}
+    return out
+
+def fill_alb_rr(games, warns):
+    """기록지에 득점·타점이 비어 있는 안양 연합회장기 경기: 리그 시즌 누적 − 다른 경기 합 = 그 경기 값.
+    한 시즌에 그런 경기가 하나일 때만 (둘 이상이면 나눌 수 없음). 사이트 누적이 아직 안 올라왔으면 그대로 둔다"""
+    ay = [g for g in games if g['league'] == '안양' and g['comp'] == '연합회장기']
+    for season in sorted({g['league_season'] for g in ay if g.get('rr_missing')}):
+        same = [g for g in ay if g['league_season'] == season]
+        miss = [g for g in same if g.get('rr_missing')]
+        if len(miss) != 1:
+            warns.append(f"안양 {season} 시즌 기록지에 득점·타점 빈 경기 {len(miss)}개({", ".join(x["date"] for x in miss)}) — 경기별로 나눌 수 없어 빈칸 그대로"); continue
+        g = miss[0]
+        try: site = alb_season_bat(season)
+        except Exception as e:
+            warns.append(f"{g['date']} 안양 vs {g['opp']}: 득점·타점 빈칸, 시즌 누적 못 받음({e})"); continue
+        new = {}
+        for b in g['batters']:
+            if b['name'] not in site: continue
+            other = [x for o in same if o is not g for x in o['batters'] if x['name'] == b['name']]
+            new[id(b)] = {k: max(0, site[b['name']][k] - sum(x[k] for x in other)) for k in ('r', 'rbi')}
+        tr = sum(v['r'] for v in new.values())
+        if not tr:
+            warns.append(f"{g['date']} 안양 vs {g['opp']}: 득점·타점 빈칸 (리그 시즌 누적에 아직 안 들어감)"); continue
+        for b in g['batters']:
+            if id(b) in new: b.update(new[id(b)])
+        g['rr_filled'] = True
+        note = '' if tr == g['scored'] else f' — 합계 {tr}점, 경기 득점 {g["scored"]}점과 다름'
+        warns.append(f"{g['date']} 안양 vs {g['opp']}: 기록지에 득점·타점 빈칸 → 리그 시즌 누적에서 역산{note}")
 
 # --- 집계 ---
 def result(g):
@@ -488,10 +536,17 @@ def scrape_year(year, refresh=False, ay_fallback=None):
         print(f'   안양 사이트 접속 안 됨({e}) → 지난 기록 {len(ay_fallback)}경기 그대로 사용')
         games += ay_fallback
         alb_list = None
+    recent = (datetime.now() - timedelta(days=60)).strftime('%Y-%m-%d')
     for g in alb_list or []:
-        try: games.append(alb_box(g, refresh)); print('  ', g['date'], 'OK')
+        try:
+            box = alb_box(g, refresh)
+            # 안양은 경기 뒤 며칠에 걸쳐 기록지를 채움 → 최근 경기가 덜 채워진 채 캐시돼 있으면 다시 받음
+            if not refresh and g['date'] >= recent and (box['rr_missing'] or not box['pitch_complete']):
+                box = alb_box(g, True)
+            games.append(box); print('  ', g['date'], 'OK')
         except Exception as e: warns.append(str(e)); print('  ', g['date'], '실패:', e)
     if alb_list is None: warns.append('안양 사이트 접속 안 됨 — 안양은 지난 수집분 그대로')
+    elif any(g.get('rr_missing') and not g.get('rr_filled') for g in games): fill_alb_rr(games, warns)
 
     games.sort(key=lambda g: (g['date'], g['time']))
     for g in games:

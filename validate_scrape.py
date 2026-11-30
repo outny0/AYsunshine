@@ -48,23 +48,7 @@ def jw_site(kind, year):
     return {}
 
 # --- 안양 시즌 누적 (연합회장기만 집계됨) ---
-def alb_site(year):
-    q = lambda s: urllib.parse.quote(s.encode('cp949'))
-    t = S.fetch(f"{S.ALB_HOST}/s/stand_bat/index.php?id=stats&league={q('연합회장기')}&sc=2&gyear={year}"
-                f"&team={q(S.TEAM)}&order=hit&sort=desc&mode=team_stats", enc='cp949')
-    # 머리행과 데이터 행이 서로 다른 표에 있음 → 전체 행을 모아서 처리
-    allrows = [r for tag, rows in S.tables(t) for r in rows]
-    hdr = next((r for r in allrows if r[:2] == ['R.', 'PLAYERS']), None)
-    if not hdr: return {}
-    ix = {h: k for k, h in enumerate(hdr)}
-    out = {}
-    for r in allrows:
-        if len(r) <= ix['RUN'] or r[ix['TEAMS']] != S.TEAM: continue   # 데이터 행은 머리행보다 한 칸 짧음
-        v = lambda h: int(S.num(r[ix[h]]))
-        out[r[ix['PLAYERS']]] = {'g': v('PG'), 'pa': v('TPA'), 'ab': v('AB'), 'h': v('HIT'), 'd2': v('2B'),
-                                 'd3': v('3B'), 'hr': v('HR'), 'rbi': v('RBI'), 'r': v('RUN'),
-                                 'bb': v('BB'), 'hbp': v('HBP'), 'so': v('SO')}
-    return out
+alb_site = S.alb_season_bat
 
 def main():
     d = load('data_scraped.json'); year = d['season']
@@ -85,6 +69,11 @@ def main():
         print(f"\n=== 안양: 이번엔 못 받음 — {d.get('ay_updated')} 수집분 그대로, 대조 생략 ===")
     else:
         keys = ('g', 'pa', 'ab', 'h', 'd2', 'd3', 'hr', 'rbi', 'r', 'bb', 'hbp', 'so')
+        miss = [g for g in ay if g.get('rr_missing') and not g.get('rr_filled')]
+        if miss:
+            # 리그 기록지에 득점·타점이 빈 경기가 둘 이상이면 경기별로 나눌 수 없음 → 득점·타점은 대조에서 뺌
+            print(f"\n  ※ 득점·타점 빈 경기 {', '.join(g['date'] for g in miss)} — 득점·타점은 대조 생략")
+            keys = tuple(k for k in keys if k not in ('r', 'rbi'))
         site = alb_site(year)
         mine = {b['name']: b for b in S.agg_batters(ay)}
         nb = diff_table(f'안양 타자: 연합회장기 경기별 합산 vs 사이트 시즌 누적 ({len(ay)}경기)', mine, site, keys)
